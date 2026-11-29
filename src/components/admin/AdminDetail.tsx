@@ -10,6 +10,9 @@ import { textLengths, validSummary } from '@/lib/domain/validation';
 import { mapProvider } from '@/lib/map/provider';
 import { ACTION_LABEL, CATEGORY_LABEL, LANGUAGE_LABEL, STATUS_LABEL, formatDate } from './labels';
 
+/** 검토 없이 바로 공개된 의견의 이력에 남는 담당자 자리(검토한 사람이 없음). */
+const NO_ACTOR = '00000000-0000-0000-0000-000000000000';
+
 type ActionBody =
   | { action: 'save_summary'; summary: string }
   | { action: 'publish' | 'hide' | 'delete' }
@@ -247,7 +250,7 @@ export default function AdminDetail({ id, selfId }: { id: string; selfId: string
                 <li key={i}>
                   <span>{ACTION_LABEL[a.action]}</span>
                   <span className="muted">{formatDate(a.created_at)}</span>
-                  <span className="muted">담당자 {a.actor_id === selfId ? '(나)' : a.actor_id.slice(0, 8)}</span>
+                  <span className="muted">{a.actor_id === NO_ACTOR ? '자동(작성자 공개 선택)' : `담당자 ${a.actor_id === selfId ? '(나)' : a.actor_id.slice(0, 8)}`}</span>
                   <span className="muted">v{a.version}</span>
                 </li>
               ))}

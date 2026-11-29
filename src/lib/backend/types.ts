@@ -20,7 +20,7 @@ export type SubmitParams = {
   review_pin: ReviewPin | null;
 };
 
-/** published는 테스트 모드 자동 공개가 켜진 DB에서만 true가 될 수 있다. */
+/** published: 검토 없는 버전(no-admin 브랜치)에서는 작성자가 지도 공개를 고르면 true다. */
 export type SubmitReceipt = { reference: string; created: boolean; published?: boolean };
 
 export type RawConfig = Partial<PublicConfig> & { test_auto_publish?: boolean; test_auto_publish_until?: string | null; review_pin?: boolean };

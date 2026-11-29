@@ -152,46 +152,40 @@ test('authenticated non-operator and inactive operator are denied everywhere (T1
   assert.equal((await adminGet('/api/admin/opinions', again.cookie)).status, 403);
 });
 
-test('full review lifecycle, public truth table and withdrawal (T08-T11, X08, X10)', async () => {
+test('no-admin lifecycle: public at once, takedown, edit after hide, withdrawal (T08-T11, X08, X10)', async () => {
   const op = await loginCookie(OP1.email, OP1.password);
-  const { id, reference } = await newOpinion({ allow_map: true, allow_player: true });
+  const text = `[연결검수] 바로 공개 ${randomUUID().slice(0, 6)}`;
+  const { id, reference } = await newOpinion({ allow_map: true, allow_player: true, original_text: text });
   const publicId = await publicIdOf(id);
   const inBrowse = async () => (await publicData('browse')).body.data.some((o) => o.public_id === publicId);
   const inPlayer = async () => (await publicData('player')).body.data.some((o) => o.public_id === publicId);
 
-  assert.equal(await inBrowse(), false, 'pending is not public');
-  const detail = await adminGet(`/api/admin/opinions/${id}`, op.cookie);
-  assert.equal(detail.status, 200);
-  assert.equal(detail.body.status, 'pending');
-  assert.ok(!('request_key' in detail.body) && !('fingerprint' in detail.body) && !('public_id' in detail.body));
-  let v = detail.body.version as number;
-
-  const noSummary = await adminAction(id, { action: 'publish', expected_version: v }, op.cookie);
-  assert.equal(noSummary.status, 422);
-  const blank = await adminAction(id, { action: 'save_summary', expected_version: v, summary: ' 　 ' }, op.cookie);
-  assert.equal(blank.status, 422);
-  const tooLong = await adminAction(id, { action: 'save_summary', expected_version: v, summary: 'a'.repeat(251) }, op.cookie);
-  assert.equal(tooLong.status, 422);
-  let r = await adminAction(id, { action: 'save_summary', expected_version: v, summary: '[연결검수] 담당자 요약' }, op.cookie);
-  assert.equal(r.status, 200); v = r.body.version;
-  r = await adminAction(id, { action: 'publish', expected_version: v }, op.cookie);
-  assert.equal(r.status, 200); v = r.body.version;
-  assert.equal(await inBrowse(), true);
-  assert.equal(await inPlayer(), false, 'player needs operator inclusion');
-  r = await adminAction(id, { action: 'set_player', expected_version: v, include_in_player: true }, op.cookie);
-  assert.equal(r.status, 200); v = r.body.version;
-  assert.equal(await inPlayer(), true);
+  // 검토 없는 버전: 지도·플레이어 공개를 고르면 제출 즉시 공개·상영된다(원문이 그대로 공개 요약).
+  assert.equal(await inBrowse(), true, 'published without review');
+  assert.equal(await inPlayer(), true, 'player consent puts it in the player at once');
   const row = (await publicData('browse')).body.data.find((o) => o.public_id === publicId)!;
   assert.deepEqual(Object.keys(row).sort(), ['category', 'location', 'public_id', 'summary']);
-  assert.equal(row.summary, '[연결검수] 담당자 요약');
+  assert.equal(row.summary, text);
+  const detail = await adminGet(`/api/admin/opinions/${id}`, op.cookie);
+  assert.equal(detail.status, 200);
+  assert.equal(detail.body.status, 'published');
+  assert.ok(!('request_key' in detail.body) && !('fingerprint' in detail.body) && !('public_id' in detail.body));
+  let v = detail.body.version as number;
+  assert.equal(v, 1);
 
   const editPublished = await adminAction(id, { action: 'save_summary', expected_version: v, summary: '바꾼 요약' }, op.cookie);
   assert.equal(editPublished.status, 409);
   assert.equal(editPublished.body.error.code, 'HIDE_BEFORE_EDIT');
 
-  r = await adminAction(id, { action: 'hide', expected_version: v }, op.cookie);
+  // 담당자 화면은 문제 글을 내리는 데 쓴다: 숨기면 바로 빠진다.
+  let r = await adminAction(id, { action: 'hide', expected_version: v }, op.cookie);
   assert.equal(r.status, 200); v = r.body.version;
   assert.equal(await inBrowse(), false, 'hidden immediately excluded');
+  assert.equal(await inPlayer(), false);
+  const blank = await adminAction(id, { action: 'save_summary', expected_version: v, summary: ' 　 ' }, op.cookie);
+  assert.equal(blank.status, 422);
+  const tooLong = await adminAction(id, { action: 'save_summary', expected_version: v, summary: 'a'.repeat(251) }, op.cookie);
+  assert.equal(tooLong.status, 422);
   r = await adminAction(id, { action: 'save_summary', expected_version: v, summary: '[연결검수] 고친 요약' }, op.cookie);
   assert.equal(r.status, 200); v = r.body.version;
   r = await adminAction(id, { action: 'publish', expected_version: v }, op.cookie);
@@ -221,7 +215,7 @@ test('full review lifecycle, public truth table and withdrawal (T08-T11, X08, X1
 
   const audit = await admin.from('admin_audit_logs').select('*').eq('opinion_id', id);
   const actions = (audit.data ?? []).map((a) => a.action);
-  assert.ok(actions.includes('delete') && actions.includes('publish') && actions.includes('hide'));
+  assert.ok(actions.includes('auto_publish') && actions.includes('delete') && actions.includes('publish') && actions.includes('hide'));
   for (const a of audit.data ?? []) assert.ok(!('original_text' in a) && !('summary' in a));
   assert.ok(reference.startsWith('OP-'));
 });

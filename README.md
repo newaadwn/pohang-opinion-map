@@ -1,5 +1,8 @@
 # 포항 생활의견 지도 개발 패키지
 
+> **no-admin 브랜치(검토 없는 버전, 2026-11-29):** 작성자가 ‘지도에 의견 공개’를 고르면 담당자 검토 없이 제출 즉시 원문 앞 250자가 공개 의견 지도에 나오고, ‘플레이어에 의견 공개’도 골랐으면 바로 상영된다. 공개를 고르지 않은 의견은 지금처럼 공개하지 않는다. 담당자 화면(`/admin`)은 방문자 화면에 링크가 없고, 문제 있는 글을 숨기거나 지우는 데만 쓴다(테스트 모드 스위치는 뺐다).
+> 배포 전에 **Supabase SQL Editor에서 `supabase/manual/2026-11-29_no_admin_open_publish.sql`을 한 번 실행**해야 의견을 받을 수 있다(새 함수 `submit_opinion_open`만 더하므로 같은 DB를 쓰는 main 배포의 동작은 바뀌지 않는다). 실행 전에는 등록이 ‘지금은 등록할 수 없습니다’로 막힌다(`MIGRATION_REQUIRED`). 결정 근거는 [docs/DECISIONS.md](docs/DECISIONS.md)의 ‘2026-11-29’.
+
 두 원문 PDF의 요구사항을 Next.js와 Supabase로 구현한 프로젝트다. 2026년 10월 6일 인계 패키지를 바탕으로 2026년 10월 11일 P0 기능 전체(공개 지도, 위치 태그·등록, 담당자 검토, 플레이어, 철회 신선도)를 로컬에서 구현·검수했다.
 
 **현재 상태:** 로컬 구현·검수 완료, 운영 미배포. 검수 결과와 남은 범위는 [docs/VERIFICATION.md](docs/VERIFICATION.md), 로컬 실행은 [docs/SETUP.md](docs/SETUP.md). 실제 운영 전에는 학교의 수집 지역·지도 공급자·담당자·공개 안내·보유기간·도메인 확정과 실제 Supabase 프로젝트 연결 검수가 필요하다([docs/DECISIONS.md](docs/DECISIONS.md)).

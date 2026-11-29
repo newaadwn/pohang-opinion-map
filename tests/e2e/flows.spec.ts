@@ -24,14 +24,13 @@ test.beforeAll(async () => {
   await ensureUser(USER.email, USER.password, null);
 });
 
+/** 검토 없는 버전(no-admin 브랜치): 지도 공개를 고르면 제출 즉시 원문이 그대로 공개 요약이 된다. */
 async function publishedOpinion(summary: string, opts: { player?: boolean } = {}) {
   const op = await loginCookie(OP1.email, OP1.password);
-  const s = await submit(validBody({ allow_map: true, allow_player: !!opts.player, original_text: `[E2E 원문] ${summary}` }));
+  const s = await submit(validBody({ allow_map: true, allow_player: !!opts.player, original_text: summary }));
+  expect(s.body.published).toBe(true);
   const id = await idByReference(s.body.reference);
-  let v = (await adminAction(id, { action: 'save_summary', expected_version: 1, summary }, op.cookie)).body.version;
-  v = (await adminAction(id, { action: 'publish', expected_version: v }, op.cookie)).body.version;
-  if (opts.player) v = (await adminAction(id, { action: 'set_player', expected_version: v, include_in_player: true }, op.cookie)).body.version;
-  return { id, version: v as number, cookie: op.cookie, publicId: await publicIdOf(id) };
+  return { id, version: 1, cookie: op.cookie, publicId: await publicIdOf(id) };
 }
 
 async function areaBox(page: Page) {
@@ -124,7 +123,7 @@ test('T04·T05·T06·T11·X20: outside click keeps draft, location change keeps 
 
   await page.getByRole('button', { name: /의견 등록/ }).click();
   await expect(page).toHaveURL(/\/submit\/complete$/);
-  await expect(page.getByRole('heading', { name: '의견이 등록되었습니다.' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '의견이 등록되어 바로 공개되었습니다.' })).toBeVisible();
   const reference = (await page.locator('.reference').textContent())!.trim();
   expect(reference).toMatch(/^OP-/);
 
@@ -148,14 +147,14 @@ test('T04·T05·T06·T11·X20: outside click keeps draft, location change keeps 
 
   const id = await idByReference(reference);
   const row = await admin.from('opinions').select('allow_map,allow_player,status,original_text').eq('id', id).single();
-  expect(row.data).toMatchObject({ allow_map: true, allow_player: true, status: 'pending', original_text: text });
+  expect(row.data).toMatchObject({ allow_map: true, allow_player: true, status: 'published', original_text: text });
 
-  // T08: 미검토 의견은 공개 화면 어디에도 없다.
+  // 검토 없는 버전: 지도 공개를 고른 의견은 공개 화면에 바로 나온다.
   await page.goto('/map');
   await expect(page.locator('.side-panel')).toBeVisible();
-  await expect(page.locator('body')).not.toContainText(text);
+  await expect(page.locator('.side-panel')).toContainText(text);
   const pub = await (await page.request.get('/api/public/opinions')).text();
-  expect(pub).not.toContain(text);
+  expect(pub).toContain(text);
 
   // X19: 새 의견 시작은 위치·입력·공개 설정 초기화
   await page.goto('/submit');
@@ -424,7 +423,7 @@ test('T12·T13: player 0/1/many, initial stop, 12s cycle, manual move stops, key
   await expect(page.getByRole('button', { name: '재생' })).toHaveAttribute('aria-pressed', 'false');
 });
 
-test('player shows only operator-included, player-consented cases from the real API', async ({ page }) => {
+test('player shows only player-consented cases from the real API', async ({ page }) => {
   const tag = randomUUID().slice(0, 6);
   await publishedOpinion(`[E2E ${tag}] 지도만 공개`);
   const yes = await publishedOpinion(`[E2E ${tag}] 상영 포함`, { player: true });
@@ -447,11 +446,14 @@ test('T14: unauthenticated and non-operator users cannot reach raw opinions', as
   expect(headers['x-frame-options']).toBe('DENY');
 });
 
-test('A01: operator reviews, summarises, publishes, includes in player; concurrent edit shows conflict', async ({ page, browser }) => {
+test('A01 (no-admin): a submission is public at once; operators only take it down, and a concurrent hide shows a conflict', async ({ page, browser }) => {
   const text = `[E2E 원문] 담당자 화면 검수 ${randomUUID().slice(0, 6)}`;
   const s = await submit(validBody({ original_text: text, allow_map: true, allow_player: true }));
+  expect(s.body.published).toBe(true);
   const id = await idByReference(s.body.reference);
   const publicId = await publicIdOf(id);
+  const shown = await (await page.request.get('/api/public/opinions?mode=player')).json();
+  expect(shown.data.find((o: { public_id: string }) => o.public_id === publicId)?.summary).toBe(text);
 
   await page.goto('/admin/login');
   await page.fill('#a-email', OP1.email);
@@ -460,31 +462,18 @@ test('A01: operator reviews, summarises, publishes, includes in player; concurre
   await expect(page.getByRole('heading', { name: '전체 현황' })).toBeVisible();
   await page.getByRole('link', { name: '의견 목록', exact: true }).click();
   await expect(page.getByRole('heading', { name: '등록 의견' })).toBeVisible();
+  // 목록은 '공개' 탭부터 보인다. 테스트 모드 스위치는 없다.
+  await expect(page.getByRole('tab', { name: '공개' })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByText('테스트 모드')).toHaveCount(0);
   await expect(page.locator('.admin-list')).toContainText(text);
   await page.locator('.admin-row', { hasText: text }).click();
   await expect(page.locator('.original-text')).toHaveText(text);
-  // 작성자가 플레이어 공개도 골랐으므로 '지도·플레이어에 공개'(한 번에)와 '지도에만 공개'가 함께 보인다.
-  await expect(page.getByRole('button', { name: '지도·플레이어에 공개' })).toBeDisabled();
-  await expect(page.getByRole('button', { name: '지도에만 공개' })).toBeDisabled();
-  const summary = `[E2E] 담당자 요약 ${publicId.slice(0, 6)}`;
-  await page.fill('#summary', summary);
-  await page.getByRole('button', { name: '요약 저장' }).click();
-  await expect(page.locator('.state--ok')).toContainText('요약을 저장했습니다');
-  await page.getByRole('button', { name: '지도에만 공개' }).click();
   await expect(page.locator('.status--published')).toBeVisible();
   await expect(page.locator('#summary')).toBeDisabled();
-  // 공개만 하고 상영에 넣지 않으면 상세에 안내가, 목록에 '상영 대기'가 보인다.
-  await expect(page.locator('.callout')).toContainText('플레이어에는 아직 나오지 않습니다');
-  await page.getByRole('link', { name: '← 목록' }).click();
-  await page.getByRole('tab', { name: '공개' }).click();
-  await expect(page.locator('.admin-row', { hasText: text }).locator('.status--queue')).toHaveText('상영 대기');
-  await page.locator('.admin-row', { hasText: text }).click();
-  await page.getByRole('button', { name: '플레이어에도 상영' }).click();
   await expect(page.getByRole('button', { name: '상영에서 빼기' })).toBeVisible();
-  await expect(page.locator('.callout')).toHaveCount(0);
-  const pub = await (await page.request.get('/api/public/opinions?mode=player')).json();
-  expect(pub.data.find((o: { public_id: string }) => o.public_id === publicId)?.summary).toBe(summary);
-  await expect(page.locator('.audit li')).toHaveCount(3);
+  await expect(page.locator('.audit li')).toHaveCount(1);
+  await expect(page.locator('.audit li').first()).toContainText('검토 없이 바로 공개');
+  await expect(page.locator('.audit li').first()).toContainText('자동(작성자 공개 선택)');
 
   // 다른 담당자가 먼저 숨기면 이 화면의 다음 변경은 충돌로 거절된다.
   const ctx2 = await browser.newContext();

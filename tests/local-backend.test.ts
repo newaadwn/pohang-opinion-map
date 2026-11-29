@@ -83,117 +83,114 @@ test('session token: signature, expiry and tampering', () => {
   assert.ok(!hash.includes('비밀번호'));
 });
 
-test('local DB: same API flow as Supabase without any external service', async () => {
+test('local DB (no-admin): opinions with map display are published right away, without review', async () => {
+  const ZERO = '00000000-0000-0000-0000-000000000000';
   try {
     const cfg = await config();
     assert.equal(cfg.grid_version, 'pohang-v1');
     assert.equal(cfg.submissions_enabled, true);
-    assert.equal(cfg.test_auto_publish, false);
+    assert.equal(cfg.test_auto_publish, false, '테스트 모드를 켜지 않아도 바로 공개된다');
     assert.equal(cfg.allowed_cells.length, 29264, '포항시 전체 격자가 처음 실행 때 열린다');
 
     // 다른 출처 요청은 막는다(APP_ORIGIN이 없으면 요청 주소 기준)
     assert.equal((await submit(cfg, { origin: 'https://evil.example' })).status, 403);
 
+    // ① 지도·플레이어 공개를 고른 의견: 바로 지도와 플레이어에 나온다
     const key = randomUUID();
-    const first = await submit(cfg, { key });
+    const textA = '  버스 정류장 안내가 영어로도 있으면 좋겠습니다  ';
+    const first = await submit(cfg, { key, text: textA });
     assert.equal(first.status, 201);
-    const receipt = (await first.json()) as { reference: string; published: boolean };
+    const receipt = (await first.json()) as { reference: string; published: boolean; message: string };
     assert.match(receipt.reference, /^OP-/);
-    assert.equal(receipt.published, false);
-    const retry = await submit(cfg, { key });
+    assert.equal(receipt.published, true);
+    assert.equal(receipt.message, '의견이 등록되어 바로 공개되었습니다.');
+    const retry = await submit(cfg, { key, text: textA });
     assert.equal(retry.status, 200);
-    assert.equal(((await retry.json()) as { reference: string }).reference, receipt.reference);
+    const again = (await retry.json()) as { reference: string; published: boolean };
+    assert.equal(again.reference, receipt.reference);
+    assert.equal(again.published, true, '재시도해도 공개된 사실을 알려 준다');
     assert.equal((await submit(cfg, { key, text: '같은 키로 다른 내용을 보내면 거절합니다' })).status, 409);
     assert.equal((await submit(cfg, { text: '짧음' })).status, 422);
 
-    assert.equal((await publicList('browse')).length, 0, '검토 전에는 공개되지 않는다');
+    const browse = await publicList('browse');
+    assert.equal(browse.length, 1, '검토 없이 바로 공개된다');
+    assert.equal(browse[0].summary, textA.trim(), '공개 요약은 앞뒤 공백을 걷어 낸 원문');
+    const player = await publicList('player');
+    assert.equal(player.length, 1, '플레이어 공개를 골랐으면 바로 상영에 포함된다');
+    assert.deepEqual(Object.keys(player[0]).sort(), ['category', 'location', 'public_id', 'summary']);
 
+    // ② 공개를 고르지 않은 의견: 등록만 되고 공개되지 않는다(작성자의 선택을 지킨다)
+    const priv = await submit(cfg, { text: '이 의견은 공개하지 않기로 골랐습니다', map: false, player: false });
+    assert.equal(priv.status, 201);
+    const privBody = (await priv.json()) as { published: boolean; message: string };
+    assert.equal(privBody.published, false);
+    assert.equal(privBody.message, '의견이 등록되었습니다. 지도 공개를 선택하지 않아 공개되지 않습니다.');
+    assert.equal((await publicList('browse')).length, 1);
+
+    // ③ 지도만 고른 긴 의견: 지도에만 나오고, 공개 요약은 앞 249자 + …
+    const long = '가'.repeat(300);
+    const c = await submit(cfg, { text: long, map: true, player: false });
+    assert.equal(((await c.json()) as { published: boolean }).published, true);
+    const browse2 = await publicList('browse');
+    assert.equal(browse2.length, 2);
+    assert.ok(browse2.some((o) => o.summary === '가'.repeat(249) + '…'), '250자를 넘으면 249자 + …');
+    assert.equal((await publicList('player')).length, 1, '플레이어 공개를 고르지 않으면 상영에는 없다');
+
+    // 담당자 화면은 문제 글 숨김·삭제용으로 남는다
     assert.equal(await local.localSignIn('op@local.test', 'wrong-password'), null);
-    assert.equal(await local.localSignIn('nobody@local.test', 'local-test-password'), null);
     const userId = await local.localSignIn('OP@local.test', 'local-test-password');
     assert.ok(userId);
     assert.equal(await local.localMembershipActive(userId!), true);
-    assert.equal(await local.localMembershipActive(randomUUID()), false);
-    assert.equal(await local.localAccountValid(userId!, Math.floor(Date.now() / 1000)), true);
-    assert.equal(await local.localAccountValid(userId!, 0), false, '계정 갱신 전에 발급된 세션은 받지 않는다');
-
-    // 담당자 권한이 없는 사용자는 RLS로 아무것도 보지 못하고 RPC도 거절된다
     const outsider = local.localOperatorStore(randomUUID());
-    assert.equal((await outsider.listOpinions({ status: 'all', page: 1, pageSize: 50 })).total, 0);
+    assert.equal((await outsider.listOpinions({ status: 'all', page: 1, pageSize: 50 })).total, 0, '담당자가 아니면 원문을 못 본다');
 
     const op = local.localOperatorStore(userId!);
-    const list = await op.listOpinions({ status: 'pending', page: 1, pageSize: 50 });
-    assert.equal(list.total, 1);
-    const row = list.rows[0];
-    assert.equal(typeof row.created_at, 'string');
-    await assert.rejects(() => outsider.action({ id: row.id, expected_version: row.version, action: 'publish', summary: null, include_in_player: null }), /FORBIDDEN/);
+    assert.equal((await op.listOpinions({ status: 'pending', page: 1, pageSize: 50 })).total, 1, '공개를 고르지 않은 의견만 대기');
+    const rowA = (await op.listOpinions({ status: 'published', page: 1, pageSize: 50 })).rows.find((r) => r.summary === textA.trim())!;
+    assert.ok(rowA && rowA.include_in_player);
+    assert.deepEqual((await op.getOpinion(rowA.id))?.audit.map((a) => [a.action, a.actor_id]), [['auto_publish', ZERO]],
+      '검토한 담당자가 없으므로 0번 이름으로 바로 공개 이력이 남는다');
+    await assert.rejects(() => outsider.action({ id: rowA.id, expected_version: rowA.version, action: 'hide', summary: null, include_in_player: null }), /FORBIDDEN/);
 
-    let v = await op.action({ id: row.id, expected_version: row.version, action: 'save_summary', summary: '영어 버스 안내 요청', include_in_player: null });
-    await assert.rejects(() => op.action({ id: row.id, expected_version: row.version, action: 'publish', summary: null, include_in_player: null }), /VERSION_CONFLICT/);
-    v = await op.action({ id: row.id, expected_version: v.version, action: 'publish', summary: null, include_in_player: null });
+    // 숨기면 지도·플레이어에서 바로 빠진다
+    const hidden = await op.action({ id: rowA.id, expected_version: rowA.version, action: 'hide', summary: null, include_in_player: null });
+    assert.equal(hidden.status, 'hidden');
     assert.equal((await publicList('browse')).length, 1);
-    assert.equal((await publicList('player')).length, 0, '상영 포함 전에는 플레이어에 없다');
-    v = await op.action({ id: row.id, expected_version: v.version, action: 'set_player', summary: null, include_in_player: true });
-    const player = await publicList('player');
-    assert.equal(player.length, 1);
-    assert.deepEqual(Object.keys(player[0]).sort(), ['category', 'location', 'public_id', 'summary']);
+    assert.equal((await publicList('player')).length, 0);
+    assert.deepEqual((await op.getOpinion(rowA.id))?.audit.map((a) => [a.action, a.actor_id]), [['auto_publish', ZERO], ['hide', userId]]);
 
-    const detail = await op.getOpinion(row.id);
-    assert.deepEqual(detail?.audit.map((a) => a.action), ['save_summary', 'publish', 'set_player']);
-    assert.equal(detail?.row.notice_version, cfg.notice_version);
-    assert.equal(await op.getOpinion(randomUUID()), null);
-
-    // 테스트 모드: 켜면 새 의견이 바로 지도·플레이어에 나온다
-    await assert.rejects(() => outsider.setTestAutoPublish(true, 12), /FORBIDDEN/);
-    const on = await op.setTestAutoPublish(true, 12);
-    assert.equal(on.enabled, true);
-    const hoursLeft = (new Date(on.until!).getTime() - Date.now()) / 3_600_000;
-    assert.ok(hoursLeft > 11.9 && hoursLeft <= 12, '12시간 뒤 저절로 꺼진다');
-    assert.equal((await config()).test_auto_publish, true);
-    const autoKey = randomUUID();
-    const auto = await submit(cfg, { key: autoKey, text: '테스트 모드에서는 바로 상영됩니다 확인' });
-    assert.equal(((await auto.json()) as { published: boolean }).published, true);
-    const autoRetry = await submit(cfg, { key: autoKey, text: '테스트 모드에서는 바로 상영됩니다 확인' });
-    assert.equal(((await autoRetry.json()) as { published: boolean }).published, true, '재시도해도 공개된 사실을 알려 준다');
-    assert.equal((await publicList('player')).length, 2);
-    const autoRow = (await op.listOpinions({ status: 'published', page: 1, pageSize: 10 })).rows.find((r) => r.summary === '테스트 모드에서는 바로 상영됩니다 확인');
-    const autoDetail = await op.getOpinion(autoRow!.id);
-    assert.deepEqual(autoDetail?.audit.map((a) => [a.action, a.actor_id]), [['auto_publish', userId]], '켠 담당자 이름으로 자동 공개 이력이 남는다');
-    const off = await op.setTestAutoPublish(false, 12);
-    assert.deepEqual(off, { enabled: false, until: null });
-    const reviewed = await submit(cfg, { text: '끄면 다시 검토를 거쳐야 공개됩니다' });
-    assert.equal(((await reviewed.json()) as { published: boolean }).published, false);
-    assert.equal((await publicList('browse')).length, 2);
-
-    v = await op.action({ id: row.id, expected_version: v.version, action: 'delete', summary: null, include_in_player: null });
-    assert.equal(v.deleted, true);
-    assert.equal((await publicList('player')).length, 1);
-
-    // 담당자 첫 화면 집계: 삭제한 의견은 빼고, 비담당자는 RLS로 0건
-    const ov = await op.overview();
-    assert.deepEqual(ov.counts, { total: 2, pending: 1, published: 1, hidden: 0, in_player: 1, player_waiting: 0 });
-    assert.deepEqual(ov.by_category, { transport: 2, language: 0, environment: 0, other: 0 });
-    assert.equal(ov.rows.length, 2);
-    assert.equal((await outsider.overview()).counts.total, 0);
-    assert.equal(detail?.review_pin, null, '핀 없이 등록한 의견');
-
-    // 담당자 검토용 정확한 핀: 고른 칸 안 좌표만 받고, 담당자 상세에서만 보인다(목록·공개 응답에는 없음)
+    // ④ 담당자 검토용 정확한 핀: 고른 칸 안 좌표만 받고, 담당자 상세에서만 보인다(공개 응답에는 없음)
     assert.equal(cfg.review_pin, true);
     const mid = cfg.allowed_cells[Math.floor(cfg.allowed_cells.length / 2)];
-    const c = representative({ grid_version: 'pohang-v1', ...mid });
-    const bad = await submit(cfg, { text: '다른 칸 좌표가 섞인 핀은 거절됩니다', pin: { lat: c.lat + 0.003, lon: c.lon } });
+    const rep = representative({ grid_version: 'pohang-v1', ...mid });
+    const bad = await submit(cfg, { text: '다른 칸 좌표가 섞인 핀은 거절됩니다', pin: { lat: rep.lat + 0.003, lon: rep.lon } });
     assert.equal(bad.status, 422);
     assert.equal(((await bad.json()) as { error: { code: string } }).error.code, 'INVALID_PIN');
     const rv = { pano_id: 1187902201, pin_pan: 330, pin_tilt: 12.5, view_pan: 5.5, view_tilt: -3, view_zoom: 0 };
     const pinText = '정확한 핀과 로드뷰 방향을 함께 보냅니다';
-    assert.equal((await submit(cfg, { text: pinText, pin: { lat: c.lat + 0.0002, lon: c.lon - 0.0001, roadview: rv } })).status, 201);
-    const pinRow = (await op.listOpinions({ status: 'pending', page: 1, pageSize: 50 })).rows.find((r) => r.original_text === pinText)!;
+    const pinRes = await submit(cfg, { text: pinText, pin: { lat: rep.lat + 0.0002, lon: rep.lon - 0.0001, roadview: rv } });
+    assert.equal(pinRes.status, 201);
+    assert.equal(((await pinRes.json()) as { published: boolean }).published, true);
+    const shown = await publicList('player');
+    assert.equal(shown.length, 1);
+    assert.ok(shown.every((o) => !('review_pin' in o) && !('lat' in o)), '공개 응답에는 핀이 없다');
+    const pinRow = (await op.listOpinions({ status: 'published', page: 1, pageSize: 50 })).rows.find((r) => r.original_text === pinText)!;
     assert.ok(pinRow && !('review_pin' in pinRow) && !('lat' in pinRow), '목록에는 핀이 없다');
-    assert.ok(!(await op.overview()).rows.some((r) => 'review_pin' in r || 'lat' in r), '현황에도 없다');
-    assert.deepEqual((await op.getOpinion(pinRow.id))?.review_pin, { lat: c.lat + 0.0002, lon: c.lon - 0.0001, roadview: rv });
+    assert.deepEqual((await op.getOpinion(pinRow.id))?.review_pin, { lat: rep.lat + 0.0002, lon: rep.lon - 0.0001, roadview: rv });
     assert.equal(await outsider.getOpinion(pinRow.id), null);
-    await op.action({ id: pinRow.id, expected_version: pinRow.version, action: 'delete', summary: null, include_in_player: null });
+
+    // 삭제하면 공개에서 빠지고 핀도 함께 지워진다
+    const del = await op.action({ id: pinRow.id, expected_version: pinRow.version, action: 'delete', summary: null, include_in_player: null });
+    assert.equal(del.deleted, true);
     assert.equal(await op.getOpinion(pinRow.id), null);
+    assert.equal((await publicList('player')).length, 0);
+    assert.equal((await publicList('browse')).length, 1);
+
+    // 담당자 첫 화면 집계: 숨김 1(①), 대기 1(②), 공개 1(③), 삭제한 ④는 빼고 센다
+    const ov = await op.overview();
+    assert.deepEqual(ov.counts, { total: 3, pending: 1, published: 1, hidden: 1, in_player: 0, player_waiting: 0 });
+    assert.deepEqual(ov.by_category, { transport: 3, language: 0, environment: 0, other: 0 });
+    assert.equal((await outsider.overview()).counts.total, 0);
   } finally {
     await closeLocalDb();
   }

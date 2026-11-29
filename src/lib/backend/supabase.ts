@@ -49,11 +49,11 @@ export const supabasePublicStore: PublicStore = {
       p_allow_player: p.allow_player,
       p_notice_version: p.notice_version,
     };
-    // p_review_pin은 핀이 없어도(null) 늘 보낸다. 예전 12개 인자 함수가 다시 생겨도(옛 SQL 재실행) 새 함수로 정확히 찾아간다.
-    const call = (pin: boolean) => client().rpc('submit_opinion', pin ? { ...args, p_review_pin: p.review_pin } : args).abortSignal(signal());
-    let { data, error } = await call(true);
-    // 새 SQL(정확한 핀) 적용 전 DB: 예전 함수로 등록만 하고 핀은 저장하지 않는다.
-    if (missingFunction(error)) ({ data, error } = await call(false));
+    // 검토 없는 버전(no-admin 브랜치): 지도 공개를 고른 의견을 바로 공개하는 submit_opinion_open을 부른다.
+    // p_review_pin은 핀이 없어도(null) 늘 보낸다.
+    const { data, error } = await client().rpc('submit_opinion_open', { ...args, p_review_pin: p.review_pin }).abortSignal(signal());
+    // 2026-11-29 SQL 적용 전 DB: 검토 대기로 몰래 등록하지 않고, SQL이 필요하다고 알린다.
+    if (missingFunction(error)) throw new HttpError(503, 'MIGRATION_REQUIRED');
     if (error || !data) throw mapDbError(error);
     return data as SubmitReceipt;
   },

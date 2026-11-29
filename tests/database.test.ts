@@ -313,3 +313,56 @@ test('staff-only review pin: stored inside the cell, operator-only read, never p
     assert.equal(left.length,1);assert.notEqual(left[0].opinion_id,pinned.id);
   }finally{await db.close();}
 });
+// 검토 없는 버전(no-admin 브랜치): submit_opinion_open은 지도 공개를 고른 의견을 바로 공개한다.
+async function submitOpen(db:PGlite,key=randomUUID(),text='1234567890',consent:[boolean,boolean]=[true,true],fingerprint=hash(text),pin:unknown=null){
+  await role(db,'service_role');
+  return (await db.query<{result:{reference:string;created:boolean;published:boolean}}>(
+    'select public.submit_opinion_open($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb) as result',
+    [key,fingerprint,hash(key),'pohang-v1',41,28,'transport','ko',text,...consent,NOTICE_VERSION,pin===null?null:JSON.stringify(pin)])).rows[0].result;
+}
+test('no-admin: submit_opinion_open publishes consented opinions at once, keeps the old function unchanged',async()=>{
+  const db=await boot();try{
+    await assert.rejects(()=>submitOpen(db),/SUBMISSIONS_DISABLED/);
+    await db.exec('update public.service_settings set submissions_enabled=true');
+    // 공개 경로(서버 비밀키)만 부를 수 있다.
+    for(const r of ['anon','authenticated']){
+      await role(db,r,r==='authenticated'?operator:'');
+      await assert.rejects(()=>db.query("select public.submit_opinion_open($1,'x','x','pohang-v1',41,28,'transport','ko','1234567890',true,true,'v')",[randomUUID()]),/permission denied/);
+    }
+    // 검사는 그대로: 공개 선택 조합·글자 수
+    await assert.rejects(()=>submitOpen(db,randomUUID(),'1234567890',[false,true]),/INVALID_CONSENT/);
+    await assert.rejects(()=>submitOpen(db,randomUUID(),'x'.repeat(501)),/TEXT_TOO_LONG/);
+    // 테스트 모드가 꺼져 있어도 지도·플레이어 공개를 고르면 바로 공개·상영
+    const key=randomUUID();
+    const a=await submitOpen(db,key,'  지도와 플레이어에 바로 나옵니다  ');
+    assert.deepEqual([a.created,a.published],[true,true]);
+    const replay=await submitOpen(db,key,'  지도와 플레이어에 바로 나옵니다  ');
+    assert.deepEqual([replay.created,replay.published,replay.reference],[false,true,a.reference]);
+    await assert.rejects(()=>submitOpen(db,key,'같은 키에 다른 내용을 보냅니다',[true,true]),/IDEMPOTENCY_CONFLICT/);
+    // 지도만 고른 긴 의견: 앞 249자 + …, 상영에는 넣지 않는다
+    const b=await submitOpen(db,randomUUID(),'나'.repeat(300),[true,false]);assert.equal(b.published,true);
+    // 공개를 고르지 않으면 대기로 남는다
+    const c=await submitOpen(db,randomUUID(),'공개하지 않는 의견입니다',[false,false]);assert.equal(c.published,false);
+    // 정확한 핀도 그대로 저장한다(담당자만 읽음)
+    const point=representative({grid_version:'pohang-v1',cell_x:41,cell_y:28});
+    await assert.rejects(()=>submitOpen(db,randomUUID(),'다른 칸의 핀은 거절합니다',[true,true],undefined,{lat:point.lat+0.003,lon:point.lon}),/INVALID_PIN/);
+    await submitOpen(db,randomUUID(),'핀이 있는 의견을 남깁니다',[true,true],undefined,{lat:point.lat,lon:point.lon});
+    await role(db,'postgres');
+    const rows=(await db.query<{original_text:string;summary:string|null;status:string;include_in_player:boolean;version:number;id:string}>(
+      'select id,original_text,summary,status,include_in_player,version from public.opinions order by created_at,id')).rows;
+    assert.deepEqual(rows.map(r=>[r.status,r.include_in_player,r.version]),[['published',true,1],['published',false,1],['pending',false,1],['published',true,1]]);
+    assert.equal(rows[0].summary,'지도와 플레이어에 바로 나옵니다','앞뒤 공백을 걷어 낸 원문');
+    assert.equal(rows[1].summary,'나'.repeat(249)+'…');
+    assert.equal(rows[2].summary,null);
+    const audit=(await db.query<{action:string;actor_id:string}>('select action,actor_id from public.admin_audit_logs order by created_at,id')).rows;
+    assert.deepEqual(audit.map(x=>[x.action,x.actor_id]),Array(3).fill(['auto_publish','00000000-0000-0000-0000-000000000000']));
+    assert.equal((await db.query('select * from public.opinion_review_pins')).rows.length,1);
+    assert.equal((await publicData(db)).length,3);assert.equal((await publicData(db,'player')).length,2);
+    // 문제 글은 담당자가 숨기면 바로 빠진다(담당자 화면은 숨김·삭제용으로 남음)
+    await action(db,rows[0].id,1,'hide');
+    assert.equal((await publicData(db)).length,2);assert.equal((await publicData(db,'player')).length,1);
+    // 같은 DB를 쓰는 main의 submit_opinion은 그대로 검토 대기로 받는다
+    const old=await submit(db,randomUUID(),'검토가 있는 버전의 의견입니다');assert.equal(old.published,false);
+    assert.equal((await publicData(db)).length,2);
+  }finally{await db.close();}
+});

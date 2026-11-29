@@ -5,8 +5,9 @@ import { publicStore } from '@/lib/backend';
 
 export const dynamic = 'force-dynamic';
 
-const MESSAGE = '의견이 등록되었습니다. 담당자가 확인하기 전에는 공개되지 않습니다.';
-const MESSAGE_PUBLISHED = '의견이 등록되었습니다. 테스트 모드라 검토 없이 바로 공개되었습니다.';
+// 검토 없는 버전(no-admin 브랜치): 지도 공개를 고르면 바로 공개되고, 고르지 않으면 공개하지 않는다.
+const MESSAGE = '의견이 등록되었습니다. 지도 공개를 선택하지 않아 공개되지 않습니다.';
+const MESSAGE_PUBLISHED = '의견이 등록되어 바로 공개되었습니다.';
 const SHAPE_ERRORS = new Set(['INVALID_BODY', 'INVALID_FIELDS']);
 
 export async function POST(request: Request) {

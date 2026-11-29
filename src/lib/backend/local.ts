@@ -44,7 +44,8 @@ export const localPublicStore: PublicStore = {
   }),
   submitOpinion: (p: SubmitParams) => guard(async () => {
     const r = await asRole('service_role', null, (tx) => tx.query<{ result: SubmitReceipt }>(
-      'select public.submit_opinion($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb) as result',
+      // 검토 없는 버전(no-admin 브랜치): 지도 공개를 고른 의견은 바로 공개한다.
+      'select public.submit_opinion_open($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb) as result',
       [p.request_key, p.fingerprint, p.key_hash, p.grid_version, p.cell_x, p.cell_y, p.category, p.language,
         p.original_text, p.allow_map, p.allow_player, p.notice_version, p.review_pin ? JSON.stringify(p.review_pin) : null]));
     if (!r.rows[0]?.result) throw new HttpError(503, 'SERVICE_UNAVAILABLE');

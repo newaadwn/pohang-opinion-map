@@ -426,7 +426,6 @@ export default function SubmitFlow() {
               </div>
             </fieldset>
 
-            {config.data?.test_auto_publish ? <p className="state state--warn small" role="note">{t('submit.testMode')}</p> : null}
             {submitError ? <p className="state state--error" role="alert">{t(submitError)}</p> : null}
             <button type="submit" className="btn btn--primary btn--block" disabled={submitting || done}>
               {submitting || done ? t('panel.submitting') : t('panel.submit')} <span aria-hidden="true">→</span>

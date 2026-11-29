@@ -58,10 +58,10 @@ header `Idempotency-Key: UUID`. 서버는 JSON 최대 8KB를 검사한다. 맨 �
 응답 201 신규 / 200 같은 키 재시도:
 
 ```json
-{"reference":"OP-독립된참고번호","message":"의견이 등록되었습니다. 담당자가 확인하기 전에는 공개되지 않습니다.","published":false}
+{"reference":"OP-독립된참고번호","message":"의견이 등록되어 바로 공개되었습니다.","published":true}
 ```
 
-`published`는 테스트 모드(`service_settings.test_auto_publish_until`이 지금보다 뒤)가 켜져 있고 작성자가 지도 공개를 고른 새 의견일 때 true다. 이때 원문 앞 250자(넘치면 249자+…)를 요약으로 바로 공개하고, 플레이어 공개도 골랐으면 상영에도 포함하며, 켠 담당자 이름으로 `auto_publish` 이력을 남긴다. 같은 키 재시도(200)는 그 의견이 지금 공개 상태인지를 돌려준다.
+**no-admin 브랜치(검토 없는 버전):** 서버는 `submit_opinion_open` RPC를 부른다. `published`는 작성자가 지도 공개를 고른 새 의견이면 true다(테스트 모드와 상관없음). 원문 앞 250자(넘치면 249자+…)를 요약으로 바로 공개하고, 플레이어 공개도 골랐으면 상영에도 포함하며, 0번 담당자 이름으로 `auto_publish` 이력을 남긴다. 지도 공개를 고르지 않으면 `published:false`, message는 ‘의견이 등록되었습니다. 지도 공개를 선택하지 않아 공개되지 않습니다.’. 같은 키 재시도(200)는 그 의견이 지금 공개 상태인지를 돌려준다. DB에 2026-11-29 SQL이 없으면 `MIGRATION_REQUIRED` 503.
 
 `reference`만으로 원문·상태를 조회할 endpoint는 없다. 같은 키의 다른 payload는 `IDEMPOTENCY_CONFLICT` 409. 정상 저장 후 삭제된 의견을 같은 키로 재시도해도 다시 만들지 않고 영수증만 반환한다. 키는 임의 UUID일 뿐 데이터 복구·조회권한이 아니다. `SUBMISSIONS_DISABLED` 503, `OUTSIDE_AREA` 422, `INVALID_CONSENT` 422, `TEXT_TOO_SHORT`/`TEXT_TOO_LONG` 422, `RATE_LIMITED` 429를 구분한다. 실패 시 같은 화면에서 입력을 보존한다.
 
