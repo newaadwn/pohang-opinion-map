@@ -3,7 +3,7 @@ import type { ReviewPin, ReviewRoadview } from './types';
 export const CATEGORIES=['transport','language','environment','other'] as const;
 export const LANGUAGES=['ko','en','other'] as const;
 /** 개발 기본 공개 안내 버전. 실제 비교는 DB(service_settings.notice_version)와 한다. */
-export const NOTICE_VERSION='2026-10-20-v2';
+export const NOTICE_VERSION='2026-12-03-v3';
 export type Submission=Cell & {category:typeof CATEGORIES[number];language:typeof LANGUAGES[number];original_text:string;allow_map:boolean;allow_player:boolean;notice_version:string;review_pin?:ReviewPin};
 const KEYS=['grid_version','cell_x','cell_y','category','language','original_text','allow_map','allow_player','notice_version'];
 // 선택 필드: 담당자 검토용 정확한 핀. 공개 경로에는 쓰지 않는다.

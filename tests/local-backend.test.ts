@@ -178,7 +178,15 @@ test('local DB (no-admin): opinions with map display are published right away, w
     assert.equal(((await pinRes.json()) as { published: boolean }).published, true);
     const shown = await publicList('player');
     assert.equal(shown.length, 4);
-    assert.ok(shown.every((o) => !('review_pin' in o) && !('lat' in o)), '공개 응답에는 핀이 없다');
+    assert.ok(shown.every((o) => !('review_pin' in o) && !('lat' in o)), '공개 응답에 지도 핀 좌표는 없다');
+    // 플레이어에는 글쓴이의 로드뷰 핀 장면이 그대로 나간다(핀이 없는 의견에는 없음)
+    const withRv = shown.filter((o) => 'roadview' in o);
+    assert.equal(withRv.length, 1);
+    assert.equal(withRv[0].summary, pinText);
+    assert.deepEqual(withRv[0].roadview, rv);
+    assert.deepEqual(Object.keys(withRv[0]).sort(), ['category', 'location', 'public_id', 'roadview', 'summary']);
+    // 공개 지도(browse)에는 로드뷰 장면도 나가지 않는다
+    assert.ok((await publicList('browse')).every((o) => !('roadview' in o) && !('review_pin' in o)), '지도에는 4개 필드만');
     const pinRow = (await op.listOpinions({ status: 'published', page: 1, pageSize: 50 })).rows.find((r) => r.original_text === pinText)!;
     assert.ok(pinRow && !('review_pin' in pinRow) && !('lat' in pinRow), '목록에는 핀이 없다');
     assert.deepEqual((await op.getOpinion(pinRow.id))?.review_pin, { lat: rep.lat + 0.0002, lon: rep.lon - 0.0001, roadview: rv });

@@ -125,7 +125,7 @@ export default function PlayerView() {
               </div>
             ) : null}
           </section>
-          {kakao && current ? <PlayerRoadview kakao={kakao} lat={current.location.lat} lon={current.location.lon} /> : null}
+          {kakao && current ? <PlayerRoadview key={current.public_id} kakao={kakao} lat={current.location.lat} lon={current.location.lon} rv={current.roadview} /> : null}
         </div>
 
         <section className="player__card" aria-live="polite" aria-atomic="true">

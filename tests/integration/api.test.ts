@@ -32,6 +32,14 @@ test('public endpoints: no-store, 4 fields only, mode validation', async () => {
   assert.equal(r.status, 200);
   assert.match(r.headers.get('cache-control') ?? '', /no-store/);
   for (const row of r.body.data) assert.deepEqual(Object.keys(row).sort(), ['category', 'location', 'public_id', 'summary']);
+  // 플레이어에는 로드뷰 핀 장면(roadview)만 더해질 수 있다. 지도 핀 좌표는 어디에도 없다.
+  const player = await publicData('player');
+  assert.equal(player.status, 200);
+  for (const row of player.body.data) {
+    const keys = Object.keys(row).filter((k) => k !== 'roadview').sort();
+    assert.deepEqual(keys, ['category', 'location', 'public_id', 'summary']);
+    if ('roadview' in row) assert.deepEqual(Object.keys(row.roadview as object).sort(), ['pano_id', 'pin_pan', 'pin_tilt', 'view_pan', 'view_tilt', 'view_zoom']);
+  }
   const bad = await fetch(`${BASE}/api/public/opinions?mode=raw`);
   assert.equal(bad.status, 400);
   const cfg = await fetch(`${BASE}/api/public/config`);

@@ -9,6 +9,8 @@ export type PublicOpinion = {
   category: Category;
   location: { lat: number; lon: number };
   summary: string;
+  /** 플레이어(player 모드)에만: 글쓴이가 로드뷰에 꽂은 핀 장면. 지도 좌표(lat·lon)는 공개하지 않는다. */
+  roadview?: ReviewRoadview;
 };
 
 export type PublicConfig = {

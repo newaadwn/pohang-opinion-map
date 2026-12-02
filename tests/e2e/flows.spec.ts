@@ -525,7 +525,7 @@ test('X22: with no allowed area or submissions disabled the page explains it and
   page.on('request', (r) => { if (r.url().endsWith('/api/opinions') && r.method() === 'POST') posted = true; });
   await page.route('**/api/public/config', (route) => route.fulfill({
     contentType: 'application/json',
-    body: JSON.stringify({ grid_version: 'pohang-v1', notice_version: '2026-10-20-v2', submissions_enabled: false, allowed_cells: [] }),
+    body: JSON.stringify({ grid_version: 'pohang-v1', notice_version: '2026-12-03-v3', submissions_enabled: false, allowed_cells: [] }),
   }));
   await page.goto('/submit');
   await expect(page.getByText('지금은 의견 등록을 받지 않습니다.')).toBeVisible();

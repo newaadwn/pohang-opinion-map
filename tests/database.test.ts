@@ -305,7 +305,13 @@ test('staff-only review pin: stored inside the cell, operator-only read, never p
     v=await action(db,pinned.id,v.version,'publish');
     const pub=await publicData(db);assert.equal(pub.length,1);
     assert.deepEqual(Object.keys(pub[0]).sort(),['category','location','public_id','summary']);
-    assert.ok(!JSON.stringify(pub).includes(String(pin.lat)) && !JSON.stringify(pub).includes(String(rv.pano_id)));
+    assert.ok(!JSON.stringify(pub).includes(String(pin.lat)) && !JSON.stringify(pub).includes(String(rv.pano_id)),'지도에는 핀 좌표도 로드뷰도 없다');
+    // 2026-12-03: 플레이어에는 글쓴이의 로드뷰 핀 장면이 그대로 나간다. 지도 핀 좌표는 여전히 없다.
+    v=await action(db,pinned.id,v.version,'set_player',null,true);
+    const play=await publicData(db,'player');assert.equal(play.length,1);
+    assert.deepEqual(Object.keys(play[0]).sort(),['category','location','public_id','roadview','summary']);
+    assert.deepEqual(play[0].roadview,rv);
+    assert.ok(!JSON.stringify(play).includes(String(pin.lat)) && !JSON.stringify(play).includes(String(pin.lon)),'플레이어에도 지도 핀 좌표는 없다');
     // 삭제하면 핀도 지워진다.
     await action(db,pinned.id,v.version,'delete');
     await role(db,'postgres');
