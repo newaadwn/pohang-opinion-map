@@ -38,15 +38,13 @@ async function clickInsideArea(page: Page) {
   await page.mouse.click(point!.x, point!.y);
 }
 
-async function submitOpinion(page: Page, text: string, opts: { player: boolean; map?: boolean }) {
+async function submitOpinion(page: Page, text: string) {
   await page.goto('/submit');
   await clickInsideArea(page);
   await expect(page.locator('#f-text')).toBeVisible();
   await page.selectOption('#f-category', 'transport');
   await page.selectOption('#f-language', 'ko');
   await page.fill('#f-text', text);
-  if (opts.map !== false) await page.check('#f-map');
-  if (opts.player) await page.check('#f-player');
   await page.getByRole('button', { name: /의견 등록/ }).click();
   await expect(page).toHaveURL(/\/submit\/complete$/);
 }
@@ -71,7 +69,7 @@ async function playerIds(page: Page) {
   return ((await r.json()) as { data: { summary: string }[] }).data.map((o) => o.summary);
 }
 
-test('L01 (no-admin): an opinion with map and player display is published at once and plays; a private one stays private', async ({ page }) => {
+test('L01 (no-admin): every opinion is published on the map and plays at once, with no consent checkboxes', async ({ page }) => {
   const cfg = await (await page.request.get('/api/public/config')).json();
   expect(cfg.allowed_cells.length).toBe(29264);
   expect(cfg.submissions_enabled).toBe(true);
@@ -87,12 +85,13 @@ test('L01 (no-admin): an opinion with map and player display is published at onc
   await page.mouse.click(before.x + before.width / 2 + 10, before.y + before.height + 6);
   await expect.poll(async () => Math.round(((await pick.boundingBox())!.x - before.x))).toBe(10);
   await expect(page.locator('.map-instruction')).toContainText('누른 곳에 핀을 꽂았습니다');
-  // 공개 선택 안내: 검토 없이 바로 공개된다고 알린다(테스트 모드 안내는 없음)
-  await expect(page.getByText('선택하면 쓴 의견과 대략 위치가 검토 없이 바로 공개됩니다.')).toBeVisible();
+  // 공개 선택 칸 없이, 등록하면 지도와 플레이어에 바로 공개된다고 알린다(테스트 모드 안내는 없음)
+  await expect(page.getByText('등록하면 쓴 의견(앞 250자)과 대략 위치가 검토 없이 공개 의견 지도와 플레이어에 바로 표시됩니다.')).toBeVisible();
+  await expect(page.locator('#f-map, #f-player')).toHaveCount(0);
   await expect(page.getByText('테스트 모드')).toHaveCount(0);
 
   const text = `[로컬E2E] 바로 공개 의견 ${randomUUID().slice(0, 6)}`;
-  await submitOpinion(page, text, { player: true });
+  await submitOpinion(page, text);
   await expect(page.getByRole('heading', { name: '의견이 등록되어 바로 공개되었습니다.' })).toBeVisible();
   await expect(page.getByText('공개 의견 지도와 플레이어에 바로 표시됩니다.')).toBeVisible();
   await expect(page.getByRole('link', { name: /플레이어에서 보기/ })).toBeVisible();
@@ -101,18 +100,12 @@ test('L01 (no-admin): an opinion with map and player display is published at onc
   await page.goto('/player');
   await expect(page.locator('.case__summary')).toHaveText(text);
   await expect(page.locator('.player__status')).toContainText('상영 의견이 1건입니다');
-
-  // 지도 공개를 고르지 않으면 등록만 되고 공개되지 않는다
-  const secret = `[로컬E2E] 공개 안 함 의견 ${randomUUID().slice(0, 6)}`;
-  await submitOpinion(page, secret, { player: false, map: false });
-  await expect(page.getByRole('heading', { name: '의견이 등록되었습니다.' })).toBeVisible();
-  await expect(page.getByText('지도 공개를 선택하지 않아 공개되지 않습니다.')).toBeVisible();
-  expect(await publicSummaries(page, 'browse')).not.toContain(secret);
+  expect(await publicSummaries(page, 'browse')).toContain(text);
 });
 
 test('L02 (no-admin): a second submission makes the player auto-play without any staff step', async ({ page }) => {
   const text = `[로컬E2E] 두 번째 의견 ${randomUUID().slice(0, 6)}`;
-  await submitOpinion(page, text, { player: true });
+  await submitOpinion(page, text);
   await expect(page.getByRole('heading', { name: '의견이 등록되어 바로 공개되었습니다.' })).toBeVisible();
   expect(await playerIds(page)).toContain(text);
 

@@ -119,22 +119,27 @@ test('local DB (no-admin): opinions with map display are published right away, w
     assert.equal(player.length, 1, '플레이어 공개를 골랐으면 바로 상영에 포함된다');
     assert.deepEqual(Object.keys(player[0]).sort(), ['category', 'location', 'public_id', 'summary']);
 
-    // ② 공개를 고르지 않은 의견: 등록만 되고 공개되지 않는다(작성자의 선택을 지킨다)
-    const priv = await submit(cfg, { text: '이 의견은 공개하지 않기로 골랐습니다', map: false, player: false });
+    // ② 예전 화면처럼 '공개 안 함'을 보내도 서버가 지도·플레이어 공개로 정한다(공개 선택 칸 없음)
+    const priv = await submit(cfg, { text: '예전 화면이 공개 안 함을 보내도 공개됩니다', map: false, player: false });
     assert.equal(priv.status, 201);
     const privBody = (await priv.json()) as { published: boolean; message: string };
-    assert.equal(privBody.published, false);
-    assert.equal(privBody.message, '의견이 등록되었습니다. 지도 공개를 선택하지 않아 공개되지 않습니다.');
-    assert.equal((await publicList('browse')).length, 1);
+    assert.equal(privBody.published, true);
+    assert.equal(privBody.message, '의견이 등록되어 바로 공개되었습니다.');
+    assert.equal((await publicList('browse')).length, 2);
+    assert.equal((await publicList('player')).length, 2);
+    // 지도만 공개처럼 앞뒤가 안 맞는 값도 거절하지 않고 둘 다 공개한다
+    const mapOnly = await submit(cfg, { text: '지도만 공개를 보내도 플레이어에 나옵니다', map: false, player: true });
+    assert.equal(mapOnly.status, 201);
+    assert.equal((await publicList('player')).length, 3);
 
-    // ③ 지도만 고른 긴 의견: 지도에만 나오고, 공개 요약은 앞 249자 + …
+    // ③ 긴 의견: 지도와 플레이어에 모두 나오고, 공개 요약은 앞 249자 + …
     const long = '가'.repeat(300);
     const c = await submit(cfg, { text: long, map: true, player: false });
     assert.equal(((await c.json()) as { published: boolean }).published, true);
     const browse2 = await publicList('browse');
-    assert.equal(browse2.length, 2);
+    assert.equal(browse2.length, 4);
     assert.ok(browse2.some((o) => o.summary === '가'.repeat(249) + '…'), '250자를 넘으면 249자 + …');
-    assert.equal((await publicList('player')).length, 1, '플레이어 공개를 고르지 않으면 상영에는 없다');
+    assert.equal((await publicList('player')).length, 4, '등록한 의견은 언제나 상영에도 나온다');
 
     // 담당자 화면은 문제 글 숨김·삭제용으로 남는다
     assert.equal(await local.localSignIn('op@local.test', 'wrong-password'), null);
@@ -145,7 +150,7 @@ test('local DB (no-admin): opinions with map display are published right away, w
     assert.equal((await outsider.listOpinions({ status: 'all', page: 1, pageSize: 50 })).total, 0, '담당자가 아니면 원문을 못 본다');
 
     const op = local.localOperatorStore(userId!);
-    assert.equal((await op.listOpinions({ status: 'pending', page: 1, pageSize: 50 })).total, 1, '공개를 고르지 않은 의견만 대기');
+    assert.equal((await op.listOpinions({ status: 'pending', page: 1, pageSize: 50 })).total, 0, '검토를 기다리는 의견이 없다');
     const rowA = (await op.listOpinions({ status: 'published', page: 1, pageSize: 50 })).rows.find((r) => r.summary === textA.trim())!;
     assert.ok(rowA && rowA.include_in_player);
     assert.deepEqual((await op.getOpinion(rowA.id))?.audit.map((a) => [a.action, a.actor_id]), [['auto_publish', ZERO]],
@@ -155,8 +160,8 @@ test('local DB (no-admin): opinions with map display are published right away, w
     // 숨기면 지도·플레이어에서 바로 빠진다
     const hidden = await op.action({ id: rowA.id, expected_version: rowA.version, action: 'hide', summary: null, include_in_player: null });
     assert.equal(hidden.status, 'hidden');
-    assert.equal((await publicList('browse')).length, 1);
-    assert.equal((await publicList('player')).length, 0);
+    assert.equal((await publicList('browse')).length, 3);
+    assert.equal((await publicList('player')).length, 3);
     assert.deepEqual((await op.getOpinion(rowA.id))?.audit.map((a) => [a.action, a.actor_id]), [['auto_publish', ZERO], ['hide', userId]]);
 
     // ④ 담당자 검토용 정확한 핀: 고른 칸 안 좌표만 받고, 담당자 상세에서만 보인다(공개 응답에는 없음)
@@ -172,7 +177,7 @@ test('local DB (no-admin): opinions with map display are published right away, w
     assert.equal(pinRes.status, 201);
     assert.equal(((await pinRes.json()) as { published: boolean }).published, true);
     const shown = await publicList('player');
-    assert.equal(shown.length, 1);
+    assert.equal(shown.length, 4);
     assert.ok(shown.every((o) => !('review_pin' in o) && !('lat' in o)), '공개 응답에는 핀이 없다');
     const pinRow = (await op.listOpinions({ status: 'published', page: 1, pageSize: 50 })).rows.find((r) => r.original_text === pinText)!;
     assert.ok(pinRow && !('review_pin' in pinRow) && !('lat' in pinRow), '목록에는 핀이 없다');
@@ -183,13 +188,13 @@ test('local DB (no-admin): opinions with map display are published right away, w
     const del = await op.action({ id: pinRow.id, expected_version: pinRow.version, action: 'delete', summary: null, include_in_player: null });
     assert.equal(del.deleted, true);
     assert.equal(await op.getOpinion(pinRow.id), null);
-    assert.equal((await publicList('player')).length, 0);
-    assert.equal((await publicList('browse')).length, 1);
+    assert.equal((await publicList('player')).length, 3);
+    assert.equal((await publicList('browse')).length, 3);
 
-    // 담당자 첫 화면 집계: 숨김 1(①), 대기 1(②), 공개 1(③), 삭제한 ④는 빼고 센다
+    // 담당자 첫 화면 집계: 숨김 1(①), 공개·상영 3(② 두 건, ③), 삭제한 ④는 빼고 센다
     const ov = await op.overview();
-    assert.deepEqual(ov.counts, { total: 3, pending: 1, published: 1, hidden: 1, in_player: 0, player_waiting: 0 });
-    assert.deepEqual(ov.by_category, { transport: 3, language: 0, environment: 0, other: 0 });
+    assert.deepEqual(ov.counts, { total: 4, pending: 0, published: 3, hidden: 1, in_player: 3, player_waiting: 0 });
+    assert.deepEqual(ov.by_category, { transport: 4, language: 0, environment: 0, other: 0 });
     assert.equal((await outsider.overview()).counts.total, 0);
   } finally {
     await closeLocalDb();

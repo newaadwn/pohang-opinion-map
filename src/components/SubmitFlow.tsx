@@ -17,14 +17,14 @@ import { mapProvider } from '@/lib/map/provider';
 import { loadKakao, type Kakao } from '@/lib/map/kakao';
 import { nearbyAddresses, searchAddresses, type AddressItem } from '@/lib/map/kakaoPlaces';
 
-type Draft = { category: Category | ''; language: Language | ''; text: string; allowMap: boolean; allowPlayer: boolean };
+type Draft = { category: Category | ''; language: Language | ''; text: string };
 type FieldErrors = Partial<Record<'category' | 'language' | 'text' | 'location', MessageKey>>;
 type Cell = { cell_x: number; cell_y: number };
 // 카카오 지도일 때만: 주소 목록 → 로드뷰 → 핀 → 의견. 공개는 칸 번호(약 200m)만.
 // pinned.rv: 로드뷰에 꽂은 핀 방향과 그때 시점(담당자 검토용, DB가 지원할 때만 보냄).
 type Place = { stage: 'list' } | { stage: 'view'; item: AddressItem } | { stage: 'pinned'; item: AddressItem; rv: ReviewRoadview | null } | { stage: 'skipped' };
 
-const EMPTY: Draft = { category: '', language: '', text: '', allowMap: false, allowPlayer: false };
+const EMPTY: Draft = { category: '', language: '', text: '' };
 const TIMEOUT_MS = 10_000;
 
 export default function SubmitFlow() {
@@ -183,11 +183,7 @@ export default function SubmitFlow() {
   const lengths = textLengths(draft.text);
 
   function update<K extends keyof Draft>(key: K, value: Draft[K]) {
-    setDraft((d) => {
-      const next = { ...d, [key]: value };
-      if (key === 'allowMap' && !value) next.allowPlayer = false;
-      return next;
-    });
+    setDraft((d) => ({ ...d, [key]: value }));
     setSubmitError(null);
     const errKey = key === 'text' ? 'text' : key === 'category' ? 'category' : key === 'language' ? 'language' : null;
     if (errKey) setErrors((e) => ({ ...e, [errKey]: undefined }));
@@ -225,8 +221,9 @@ export default function SubmitFlow() {
       category: draft.category,
       language: draft.language,
       original_text: draft.text,
-      allow_map: draft.allowMap,
-      allow_player: draft.allowMap && draft.allowPlayer,
+      // 검토 없는 버전(no-admin 브랜치): 등록한 의견은 언제나 지도와 플레이어에 공개된다(서버도 같게 정한다).
+      allow_map: true,
+      allow_player: true,
       notice_version: config.data.notice_version,
       ...(reviewPinBody ? { review_pin: reviewPinBody } : {}),
     });
@@ -249,7 +246,7 @@ export default function SubmitFlow() {
       if (res.status === 201 || res.status === 200) {
         if (!body || typeof body.reference !== 'string') throw new Error('shape');
         setDone(true);
-        setReceipt({ reference: body.reference, published: body.published === true, player: draft.allowMap && draft.allowPlayer });
+        setReceipt({ reference: body.reference, published: body.published === true, player: true });
         router.push('/submit/complete');
         return;
       }
@@ -412,19 +409,7 @@ export default function SubmitFlow() {
               <p className="hint hint--warn">{t('panel.privacy')}</p>
             </div>
 
-            <fieldset className="consent">
-              <legend>{t('panel.consentLead')}</legend>
-              <div className="check">
-                <input id="f-map" type="checkbox" checked={draft.allowMap} onChange={(e) => update('allowMap', e.target.checked)} aria-describedby="f-map-help" />
-                <label htmlFor="f-map">{t('panel.allowMap')}</label>
-                <span id="f-map-help" className="muted">{t('panel.allowMapHelp')}</span>
-              </div>
-              <div className={`check${draft.allowMap ? '' : ' check--disabled'}`}>
-                <input id="f-player" type="checkbox" checked={draft.allowPlayer} disabled={!draft.allowMap} onChange={(e) => update('allowPlayer', e.target.checked)} aria-describedby="f-player-help" />
-                <label htmlFor="f-player">{t('panel.allowPlayer')}</label>
-                <span id="f-player-help" className="muted">{t('panel.allowPlayerHelp')}</span>
-              </div>
-            </fieldset>
+            <p className="hint">{t('panel.consentLead')}</p>
 
             {submitError ? <p className="state state--error" role="alert">{t(submitError)}</p> : null}
             <button type="submit" className="btn btn--primary btn--block" disabled={submitting || done}>

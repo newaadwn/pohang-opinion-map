@@ -99,16 +99,8 @@ test('T04·T05·T06·T11·X20: outside click keeps draft, location change keeps 
   await expect(page.locator('#panel-heading')).toHaveText('의견을 남겨주세요.');
   const text = `[E2E] 위치 변경 검수 ${randomUUID().slice(0, 6)} 입력 보존`;
   await fillDraft(page, text);
-  // 공개 설정: 기본 꺼짐, 플레이어는 지도 공개에 종속
-  await expect(page.locator('#f-map')).not.toBeChecked();
-  await expect(page.locator('#f-player')).toBeDisabled();
-  await page.check('#f-map');
-  await page.check('#f-player');
-  await page.uncheck('#f-map');
-  await expect(page.locator('#f-player')).not.toBeChecked();
-  await expect(page.locator('#f-player')).toBeDisabled();
-  await page.check('#f-map');
-  await page.check('#f-player');
+  // no-admin: 공개 선택 칸이 없다(등록하면 지도와 플레이어에 바로 공개)
+  await expect(page.locator('#f-map, #f-player')).toHaveCount(0);
 
   await page.click('#change-location');
   await expect(page.locator('.map-instruction')).toContainText('새 위치');
@@ -118,8 +110,6 @@ test('T04·T05·T06·T11·X20: outside click keeps draft, location change keeps 
   await expect(page.locator('#f-text')).toHaveValue(text);
   await expect(page.locator('#f-category')).toHaveValue('transport');
   await expect(page.locator('#f-language')).toHaveValue('ko');
-  await expect(page.locator('#f-map')).toBeChecked();
-  await expect(page.locator('#f-player')).toBeChecked();
 
   await page.getByRole('button', { name: /의견 등록/ }).click();
   await expect(page).toHaveURL(/\/submit\/complete$/);
@@ -160,7 +150,6 @@ test('T04·T05·T06·T11·X20: outside click keeps draft, location change keeps 
   await page.goto('/submit');
   await clickInsideArea(page);
   await expect(page.locator('#f-text')).toHaveValue('');
-  await expect(page.locator('#f-map')).not.toBeChecked();
 });
 
 test('T07·X05: double click and a lost response create exactly one opinion with the same key', async ({ page }) => {

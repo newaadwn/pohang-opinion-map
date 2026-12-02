@@ -46,7 +46,7 @@ test('submission validation, idempotency, consent dependency and receipt format 
   assert.equal(first.status, 201);
   assert.match(first.body.reference, /^OP-[0-9a-f-]{36}$/);
   assert.deepEqual(Object.keys(first.body).sort(), ['message', 'published', 'reference']);
-  assert.equal(first.body.published, false);
+  assert.equal(first.body.published, true, 'no-admin: 공개 안 함을 보내도 서버가 공개로 정한다');
   const retry = await submit(body, { key });
   assert.equal(retry.status, 200);
   assert.equal(retry.body.reference, first.body.reference);
@@ -63,9 +63,9 @@ test('submission validation, idempotency, consent dependency and receipt format 
   assert.equal(parallel.filter((r) => r.status === 201).length, 1);
   assert.equal(new Set(parallel.map((r) => r.body.reference)).size, 1);
 
+  // no-admin: 공개 선택은 서버가 정하므로 앞뒤가 안 맞는 값도 거절하지 않는다
   const consent = await submit(validBody({ allow_map: false, allow_player: true }));
-  assert.equal(consent.status, 422);
-  assert.equal(consent.body.error.code, 'INVALID_CONSENT');
+  assert.equal(consent.status, 201);
   const precise = await submit({ ...validBody(), lat: 36.05, lon: 129.39 });
   assert.equal(precise.status, 400);
   const outside = await submit(validBody({ cell_x: 0, cell_y: 0 }));
@@ -220,15 +220,12 @@ test('no-admin lifecycle: public at once, takedown, edit after hide, withdrawal 
   assert.ok(reference.startsWith('OP-'));
 });
 
-test('non-consented opinions cannot be published or played (T11)', async () => {
-  const op = await loginCookie(OP1.email, OP1.password);
+test('no-admin: every submitted opinion is published on the map and in the player, whatever consent was sent', async () => {
   const none = await newOpinion({ allow_map: false, allow_player: false });
-  let r = await adminAction(none.id, { action: 'save_summary', expected_version: 1, summary: '[연결검수] 요약' }, op.cookie);
-  r = await adminAction(none.id, { action: 'publish', expected_version: r.body.version }, op.cookie);
-  assert.equal(r.status, 422);
   const mapOnly = await newOpinion({ allow_map: true, allow_player: false });
-  r = await adminAction(mapOnly.id, { action: 'set_player', expected_version: 1, include_in_player: true }, op.cookie);
-  assert.equal(r.status, 422);
+  const rows = await admin.from('opinions').select('id,allow_map,allow_player,status,include_in_player').in('id', [none.id, mapOnly.id]);
+  assert.equal(rows.data?.length, 2);
+  for (const row of rows.data ?? []) assert.deepEqual({ ...row, id: undefined }, { id: undefined, allow_map: true, allow_player: true, status: 'published', include_in_player: true });
 });
 
 test('deleted opinion: same-key retry returns the receipt without recreating (X05)', async () => {

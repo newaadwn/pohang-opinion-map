@@ -5,8 +5,9 @@ import { publicStore } from '@/lib/backend';
 
 export const dynamic = 'force-dynamic';
 
-// 검토 없는 버전(no-admin 브랜치): 지도 공개를 고르면 바로 공개되고, 고르지 않으면 공개하지 않는다.
-const MESSAGE = '의견이 등록되었습니다. 지도 공개를 선택하지 않아 공개되지 않습니다.';
+// 검토 없는 버전(no-admin 브랜치): 등록하면 지도와 플레이어에 바로 공개된다.
+// MESSAGE는 같은 요청 키로 다시 보냈는데 그사이 담당자가 숨기거나 지운 경우에만 쓰인다.
+const MESSAGE = '의견이 등록되었습니다.';
 const MESSAGE_PUBLISHED = '의견이 등록되어 바로 공개되었습니다.';
 const SHAPE_ERRORS = new Set(['INVALID_BODY', 'INVALID_FIELDS']);
 
@@ -19,7 +20,9 @@ export async function POST(request: Request) {
     const body = await readJsonObject(request);
     let submission;
     try {
-      submission = validateSubmission(body, null);
+      // 검토 없는 버전(no-admin 브랜치): 등록한 의견은 언제나 지도와 플레이어에 바로 공개한다.
+      // 공개 선택 칸을 없앴으므로, 요청이 무엇을 보내든 서버가 둘 다 '공개'로 정한다.
+      submission = validateSubmission({ ...body, allow_map: true, allow_player: true }, null);
     } catch (e) {
       if (e instanceof ValidationError) {
         const field = e.code === 'INVALID_CELL' || e.code === 'INVALID_GRID' || e.code === 'INVALID_PIN' ? 'location' : e.field;
